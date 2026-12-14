@@ -37,7 +37,7 @@ type Source interface {
 	// check has no DOWN document in the window.
 	OutageStart(ctx context.Context, id string, since time.Time) (time.Time, bool, error)
 	// Stats24h returns total/OK doc counts per check id for the last 24 h.
-	Stats24h(ctx context.Context, index string) (map[string]Stats, error)
+	Stats24h(ctx context.Context, index string, window time.Duration) (map[string]Stats, error)
 }
 
 // ---------------------------------------------------------------- OpenSearch
@@ -199,11 +199,11 @@ func (e ES) OutageStart(ctx context.Context, id string, since time.Time) (time.T
 }
 
 // Stats24h implements Source.Stats24h.
-func (e ES) Stats24h(ctx context.Context, index string) (map[string]Stats, error) {
+func (e ES) Stats24h(ctx context.Context, index string, window time.Duration) (map[string]Stats, error) {
 	q := map[string]any{
 		"size": 0,
 		"query": map[string]any{
-			"range": map[string]any{"@timestamp": map[string]any{"gte": "now-24h"}},
+			"range": map[string]any{"@timestamp": map[string]any{"gte": fmt.Sprintf("now-%ds", int(window.Seconds()))}},
 		},
 		"aggs": map[string]any{
 			"probes": map[string]any{
@@ -336,12 +336,12 @@ func (j JSONL) OutageStart(ctx context.Context, id string, since time.Time) (tim
 }
 
 // Stats24h implements Source.Stats24h.
-func (j JSONL) Stats24h(ctx context.Context, index string) (map[string]Stats, error) {
+func (j JSONL) Stats24h(ctx context.Context, index string, window time.Duration) (map[string]Stats, error) {
 	docs, err := j.docs()
 	if err != nil {
 		return nil, err
 	}
-	cutoff := time.Now().Add(-24 * time.Hour)
+	cutoff := time.Now().Add(-window)
 	out := map[string]Stats{}
 	for _, d := range docs {
 		at := time.Unix(d.TS, 0)

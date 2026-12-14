@@ -1,0 +1,33 @@
+# esos-webhook-alerter - cluster/container mode (long-running poll loop).
+# Topology is shared (probes.yaml). This file only configures THE ALERTER.
+# Secrets are never in this file: OpenSearch creds via env, the Discord
+# webhook URL via the secret referenced below (name/key/path only).
+monitor:
+  source: cluster            # vantage tag on alerts and digest
+  poll_seconds: 60
+  probes_file: probes.yaml   # shared probe topology
+  state_dir: /state
+  es:
+    url: https://opensearch.example.internal:9200
+    index: uptime-monitor
+    insecure: true
+  webhook:
+    secret_name: uptime-monitor-secrets
+    secret_key: discord-webhook
+    path: /run/upm/discord-webhook
+alerts:
+  grace_period: 5m           # outages shorter than this never alert
+  reminder_every: 15m        # "still DOWN" reminder cadence
+digest:
+  timezone: Europe/Stockholm
+  window: 24h                # default digest window (per probe overrides)
+  no_data_emoji: "\u26AA"
+  levels:                    # global baseline; per probe/group overrides
+    - at_least_pct: 99
+      emoji: "\U0001F7E2"
+      text: healthy
+    - at_least_pct: 95
+      emoji: "\U0001F7E1"
+      text: degraded
+    - emoji: "\U0001F534"
+      text: down

@@ -30,8 +30,9 @@ jobs:
         run: CGO_ENABLED=0 go build -o dist/esos-webhook-alerter .
       - name: config examples validate
         run: |
-          for f in examples/*.yaml; do
-            dist/esos-webhook-alerter --config "$f" validate
+          cd examples
+          for f in alerter-*.yaml; do
+            ../dist/esos-webhook-alerter --config "$f" validate
           done
       - name: test
         run: go test ./... -race -coverprofile=coverage.out -covermode=atomic

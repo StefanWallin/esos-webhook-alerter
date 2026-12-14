@@ -1,57 +1,41 @@
-// Package config loads the shared uptime configuration format. The alerter
-// consumes the same YAML documents as the data recorder (esos-recorder):
-// monitor + groups with probe declarations. Probe types are only used here
-// for stable ids and display labels — the alerter executes nothing.
+// Package config loads the esos-webhook-alerter YAML configuration.
+//
+// Probe topology (groups + probes) is SHARED with the data recorder and
+// lives in its own file (monitor.probes_file, or inline `groups:` for
+// self-contained configs). Everything else — poll cadence, alert windows,
+// digest levels, webhook wiring — is distinct to this binary.
 package config
 
 import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"gopkg.in/yaml.v3"
 )
 
-// Config is the top level configuration document (same shape as the
-// recorder's).
+// Config is the top level alerter configuration document.
 type Config struct {
 	Monitor Monitor `yaml:"monitor"`
-	Groups  []Group `yaml:"groups"`
+	// Groups is the topology embedded inline (optional when
+	// monitor.probes_file points at the shared probes file).
+	Groups []Group `yaml:"groups"`
+
+	baseDir string
 }
 
-// Monitor holds global settings. The alerter uses the OpenSearch data
-// source, the alert policy and the webhook wiring; it ignores recorder-only
-// fields like interval_seconds (it has its own poll cadence).
+// Monitor holds the alerter's distinct behaviour.
 type Monitor struct {
-	Source            string    `yaml:"source"`
-	IntervalSeconds   int       `yaml:"interval_seconds"`
-	PollSeconds       int       `yaml:"poll_seconds"` // alerter cadence; defaults to interval
-	AlertAfterSeconds int       `yaml:"alert_after_seconds"`
-	CooldownSeconds   int       `yaml:"cooldown_seconds"`
-	StateDir          string    `yaml:"state_dir"`
-	Digest            DigestCfg `yaml:"digest"`
-	ES                *ES       `yaml:"es"`
-	HistoryFile       string    `yaml:"history_file"` // JSONL source when no es is configured
-
-	// Webhook configures where the Discord webhook secret is found. The
-	// binary reads the secret from the mounted path (never from this file).
-	Webhook Webhook `yaml:"webhook"`
-}
-
-// Webhook points at the Discord webhook secret. In Kubernetes, the
-// deployment mounts secret `name`/key `key` at `path`; that path is what
-// the alerter reads. Locally, path may point at any root-only file.
-type Webhook struct {
-	SecretName string `yaml:"secret_name"`
-	SecretKey  string `yaml:"secret_key"`
-	Path       string `yaml:"path"`
-}
-
-// DigestCfg controls the daily stoplight digest.
-type DigestCfg struct {
-	Timezone  string `yaml:"timezone"`
-	GreenPct  int    `yaml:"green_pct"`
-	YellowPct int    `yaml:"yellow_pct"`
+	Source      string  `yaml:"source"`
+	PollSeconds int     `yaml:"poll_seconds"`
+	ProbesFile  string  `yaml:"probes_file"` // shared probe topology
+	StateDir    string  `yaml:"state_dir"`
+	ES          *ES     `yaml:"es"`           // history source: OpenSearch...
+	HistoryFile string  `yaml:"history_file"` // ... or the recorder's JSONL
+	Webhook     Webhook `yaml:"webhook"`
+	Alerts      Alerts  `yaml:"alerts"`
+	Digest      Digest  `yaml:"digest"`
 }
 
 // ES points at the OpenSearch backend where the recorder writes.
@@ -61,21 +45,61 @@ type ES struct {
 	Insecure bool   `yaml:"insecure"`
 }
 
-// Group mirrors the recorder's group: stable name + display label. The
-// probes only matter for their stable ids, labels and display grouping.
-type Group struct {
-	Name    string `yaml:"name"`
-	Label   string `yaml:"label"`
-	Probes  []Probe
-	Address string `yaml:"address"`
+// Webhook wires the Discord webhook secret. The URL itself lives in the
+// secret (never in this file): in Kubernetes the deployment mounts secret
+// `name`/key `key` at `path`; locally path may be any root-only file.
+type Webhook struct {
+	SecretName string `yaml:"secret_name"`
+	SecretKey  string `yaml:"secret_key"`
+	Path       string `yaml:"path"`
 }
 
-// Probe declares a check; the alerter uses its id and label.
-// For the underlying type reference see the recorder repository.
+// Alerts is the alert policy in human terms:
+//   - grace_period: outages shorter than this are never alerted
+//     (this replaces what people would call the "blip window")
+//   - reminder_every: cadence of the "still DOWN" reminders
+type Alerts struct {
+	GracePeriod   string `yaml:"grace_period"`
+	ReminderEvery string `yaml:"reminder_every"`
+}
+
+// Digest controls the daily stoplight: window + emoji levels. The level
+// list is ordered; the first level whose at_least_pct matches the uptime
+// ratio wins. Overrides can be attached per group/probe in the shared
+// probes file (see Group.Levels / Probe.Levels and the helpers below).
+type Digest struct {
+	Timezone    string  `yaml:"timezone"`
+	Window      string  `yaml:"window"`        // e.g. 24h
+	NoDataEmoji string  `yaml:"no_data_emoji"` // shown when a check has no data
+	Levels      []Level `yaml:"levels"`        // global baseline levels
+}
+
+// Level is one stoplight step. AtLeastPct optional on the last entry (the
+// fallback). Text is an optional human suffix, e.g. "healthy".
+type Level struct {
+	AtLeastPct *int   `yaml:"at_least_pct"`
+	Emoji      string `yaml:"emoji"`
+	Text       string `yaml:"text,omitempty"`
+}
+
+// Group mirrors the recorder's group (shared probes file).
+type Group struct {
+	Name    string  `yaml:"name"`
+	Label   string  `yaml:"label"`
+	Address string  `yaml:"address"`
+	Probes  []Probe `yaml:"probes"`
+	Levels  []Level `yaml:"levels"` // optional per-group level override
+	Window  string  `yaml:"window"` // optional per-group digest window ("7d")
+}
+
+// Probe declares a check; the alerter only uses its identity/labels, plus
+// the optional presentation overrides.
 type Probe struct {
-	Type  string `yaml:"type"`
-	ID    string `yaml:"id"`
-	Label string `yaml:"label"`
+	Type   string  `yaml:"type"`
+	ID     string  `yaml:"id"`
+	Label  string  `yaml:"label"`
+	Levels []Level `yaml:"levels"` // optional per-probe level override
+	Window string  `yaml:"window"` // optional per-probe digest window
 }
 
 // EffectiveID returns the same stable id the recorder derives: an explicit
@@ -93,14 +117,14 @@ func (p Probe) DisplayLabel() string {
 	if p.Label != "" {
 		return p.Label
 	}
-	switch ProbeType(p.Type) {
-	case TypeSSH:
+	switch t := p.Type; t {
+	case "ssh-server":
 		return "ssh-server"
-	case TypeK8SAPI:
+	case "k8s-api":
 		return "k8s-api"
-	case TypeHTTP:
+	case "http":
 		return "HTTP"
-	case TypeTCP:
+	case "tcp":
 		return "TCP"
 	}
 	return p.Type
@@ -131,6 +155,18 @@ type Check struct {
 	Label      string
 }
 
+// ProbeRef resolves the original probe + group for presentation overrides.
+func (c *Config) ProbeRef(id string) (Probe, Group, bool) {
+	for _, g := range c.Groups {
+		for _, p := range g.Probes {
+			if p.EffectiveID(g) == id {
+				return p, g, true
+			}
+		}
+	}
+	return Probe{}, Group{}, false
+}
+
 // LoadConfig reads and validates the YAML config at path.
 func LoadConfig(path string) (*Config, error) {
 	raw, err := os.ReadFile(path)
@@ -141,11 +177,44 @@ func LoadConfig(path string) (*Config, error) {
 	if err := yaml.Unmarshal(raw, &cfg); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
+	cfg.baseDir = filepath.Dir(path)
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
 	return &cfg, nil
 }
+
+// LoadTopology merges the group topology from the shared probes file
+// (monitor.probes_file) or the inline groups key. Inline wins when both are
+// present (documented: prefer the shared file).
+func (c *Config) LoadTopology() error {
+	if len(c.Groups) > 0 {
+		return nil
+	}
+	if c.Monitor.ProbesFile == "" {
+		return fmt.Errorf("no probe topology: set monitor.probes_file (shared file) or inline groups")
+	}
+	probesPath := c.Monitor.ProbesFile
+	if !filepath.IsAbs(probesPath) && c.baseDir != "" {
+		probesPath = filepath.Join(c.baseDir, probesPath)
+	}
+	raw, err := os.ReadFile(probesPath)
+	if err != nil {
+		return fmt.Errorf("read probes file: %w", err)
+	}
+	var doc struct {
+		Groups []Group `yaml:"groups"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return fmt.Errorf("parse %s: %w", probesPath, err)
+	}
+	c.Groups = doc.Groups
+	return nil
+}
+
+// ErrWebhookSecretIncomplete is returned when webhook secret wiring is
+// incomplete.
+var ErrWebhookSecretIncomplete = errors.New("alerter: webhook secret wiring incomplete")
 
 // Validate checks required fields and applies defaults.
 func (c *Config) Validate() error {
@@ -153,32 +222,28 @@ func (c *Config) Validate() error {
 		c.Monitor.Source = "uptime"
 	}
 	if c.Monitor.PollSeconds <= 0 {
-		if c.Monitor.IntervalSeconds > 0 {
-			c.Monitor.PollSeconds = c.Monitor.IntervalSeconds
-		} else {
-			c.Monitor.PollSeconds = 60
-		}
-	}
-	if c.Monitor.AlertAfterSeconds <= 0 {
-		c.Monitor.AlertAfterSeconds = 300
-	}
-	if c.Monitor.CooldownSeconds <= 0 {
-		c.Monitor.CooldownSeconds = 900
+		c.Monitor.PollSeconds = 60
 	}
 	if c.Monitor.StateDir == "" {
 		c.Monitor.StateDir = "/var/lib/esos-webhook-alerter"
 	}
+	if _, err := c.GracePeriod(); err != nil {
+		return err
+	}
+	if _, err := c.ReminderEvery(); err != nil {
+		return err
+	}
+	if _, _, err := c.DigestWindow(); err != nil {
+		return err
+	}
 	if c.Monitor.Digest.Timezone == "" {
 		c.Monitor.Digest.Timezone = "UTC"
 	}
-	if c.Monitor.Digest.GreenPct == 0 {
-		c.Monitor.Digest.GreenPct = 99
+	if c.Monitor.Digest.NoDataEmoji == "" {
+		c.Monitor.Digest.NoDataEmoji = "⚪"
 	}
-	if c.Monitor.Digest.YellowPct == 0 {
-		c.Monitor.Digest.YellowPct = 95
-	}
-	if c.Monitor.ES != nil && c.Monitor.ES.Index == "" {
-		c.Monitor.ES.Index = "uptime-monitor"
+	if len(c.Monitor.Digest.Levels) == 0 {
+		c.Monitor.Digest.Levels = DefaultLevels()
 	}
 	if c.Monitor.Webhook.SecretName != "" && c.Monitor.Webhook.SecretKey == "" {
 		c.Monitor.Webhook.SecretKey = "discord-webhook"
@@ -186,14 +251,23 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-// SecretContractError is returned when webhook secret wiring is incomplete.
-var ErrWebhookSecretIncomplete = errors.New("alerter: webhook secret wiring incomplete")
-
 // ValidateWebhook checks that the webhook secret wiring is coherent: a path
-// is available (explicit, default, or env fallback UPM_WEBHOOK_FILE).
+// is available (explicit, default, or env fallback UPM_WEBHOOK_FILE). The
+// URL itself lives in the secret, never in this file.
 func (c *Config) ValidateWebhook(pathFromEnv string) error {
 	if c.Monitor.Webhook.Path != "" || pathFromEnv != "" {
 		return nil
 	}
 	return fmt.Errorf("%w: set monitor.webhook.path in the config or UPM_WEBHOOK_FILE in the environment (the Discord webhook URL itself lives in the secret, never in this file)", ErrWebhookSecretIncomplete)
+}
+
+// DefaultLevels is the standard stoplight applied when no levels are
+// configured anywhere.
+func DefaultLevels() []Level {
+	p99, p95 := 99, 95
+	return []Level{
+		{AtLeastPct: &p99, Emoji: "🟢", Text: "healthy"},
+		{AtLeastPct: &p95, Emoji: "🟡", Text: "degraded"},
+		{Emoji: "🔴", Text: "down"},
+	}
 }

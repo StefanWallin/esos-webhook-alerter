@@ -41,6 +41,9 @@ func run(args []string) error {
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
+	if err := cfg.LoadTopology(); err != nil {
+		return err // shared probes topology (same file as the recorder)
+	}
 	webhook := featuredWebhookPath(cfg)
 	if err := cfg.ValidateWebhook(webhookEnv()); err != nil {
 		return err

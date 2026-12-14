@@ -27,25 +27,38 @@ func (f *fakeSource) OutageStart(_ context.Context, id string, _ time.Time) (tim
 	return t, ok, nil
 }
 
-func (f *fakeSource) Stats24h(_ context.Context, _ string) (map[string]history.Stats, error) {
+func (f *fakeSource) Stats24h(_ context.Context, _ string, _ time.Duration) (map[string]history.Stats, error) {
 	return f.stats, nil
 }
 
 func testConfig() *config.Config {
-	return &config.Config{
+	tDir := func(prefix string) string {
+		d, err := os.MkdirTemp("", "al-"+prefix)
+		if err != nil {
+			panic(err)
+		}
+		return d
+	}
+	cfg := &config.Config{
 		Monitor: config.Monitor{
-			Source:            "test",
-			PollSeconds:       60,
-			AlertAfterSeconds: 300,
-			CooldownSeconds:   900,
-			StateDir:          tDir("state"),
-			Digest:            config.DigestCfg{Timezone: "UTC", GreenPct: 99, YellowPct: 95},
+			Source:      "test",
+			PollSeconds: 60,
+			Alerts: config.Alerts{
+				GracePeriod:   "5m",
+				ReminderEvery: "15m",
+			},
+			StateDir: tDir("state"),
+			Digest:   config.Digest{Timezone: "UTC", Window: "24h", NoDataEmoji: "⚪"},
 		},
 		Groups: []config.Group{{
 			Name: "node1", Label: "Node One",
 			Probes: []config.Probe{{Type: "ssh-server"}},
 		}},
 	}
+	if err := cfg.Validate(); err != nil {
+		panic(err)
+	}
+	return cfg
 }
 
 func tDir(prefix string) string {
@@ -192,9 +205,9 @@ func TestDigestRendering(t *testing.T) {
 	msg := sent[0]
 	for _, want := range []string{
 		"🗓️ Daily uptime —", "[test]",
-		"**Alpha**", "🟢 ssh-server (up 100% last 24h)",
-		"🟡 UI (up 97% last 24h)",
-		"**Beta**", "🔴 Gateway (up 40% last 24h)",
+		"**Alpha**", "🟢 ssh-server (up 100% last 24h, healthy)",
+		"🟡 UI (up 97% last 24h, degraded)",
+		"**Beta**", "🔴 Gateway (up 40% last 24h, down)",
 	} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("digest missing %q in:\n%s", want, msg)
@@ -207,7 +220,7 @@ func TestDigestRendering(t *testing.T) {
 	if err := engine.Digest(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(sent[0], "⚪ ssh-server (no data last 24h)") {
+	if !strings.Contains(sent[0], "⚪ ssh-server (no data)") {
 		t.Fatalf("no-data := white circle, got %s", sent[0])
 	}
 }

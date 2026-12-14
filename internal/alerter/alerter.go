@@ -30,9 +30,10 @@ type Engine struct {
 
 // Policy is the alert behaviour view of the config.
 type Policy struct {
-	Source   string
-	AlertFor time.Duration
-	Cooldown time.Duration
+	Source       string
+	AlertFor     time.Duration // grace period: outages shorter than this never alert
+	Cooldown     time.Duration // reminder cadence
+	DigestWindow time.Duration // default digest window
 }
 
 // Cycle polls the history source once and evaluates every check.
@@ -129,59 +130,24 @@ func (e *Engine) evaluate(c config.Check, latest history.Latest, now time.Time) 
 
 // Policy builds the behaviour view from the config.
 func (e *Engine) Policy() Policy {
+	grace, err := e.Cfg.GracePeriod()
+	if err != nil {
+		grace = 5 * time.Minute
+	}
+	reminder, rerr := e.Cfg.ReminderEvery()
+	if rerr != nil {
+		reminder = 15 * time.Minute
+	}
+	_, digestWindow, werr := e.Cfg.DigestWindow()
+	if werr != nil {
+		digestWindow = 24 * time.Hour
+	}
 	return Policy{
-		Source:   e.Cfg.Monitor.Source,
-		AlertFor: time.Duration(e.Cfg.Monitor.AlertAfterSeconds) * time.Second,
-		Cooldown: time.Duration(e.Cfg.Monitor.CooldownSeconds) * time.Second,
+		Source:       e.Cfg.Monitor.Source,
+		AlertFor:     grace,
+		Cooldown:     reminder,
+		DigestWindow: digestWindow,
 	}
-}
-
-// Digest renders and posts the daily 24 h stoplight for every group.
-func (e *Engine) Digest(ctx context.Context) error {
-	stats, err := e.Source.Stats24h(ctx, e.esIndex())
-	if err != nil {
-		return err
-	}
-	loc, err := time.LoadLocation(e.Cfg.Monitor.Digest.Timezone)
-	if err != nil {
-		return fmt.Errorf("digest timezone: %w", err)
-	}
-	var b strings.Builder
-	b.WriteString(fmt.Sprintf("🗓️ Daily uptime — %s — [%s]",
-		e.Now().In(loc).Format("2006-01-02 15:04"), e.Cfg.Monitor.Source))
-	green, yellow := e.Cfg.Monitor.Digest.GreenPct, e.Cfg.Monitor.Digest.YellowPct
-
-	for _, g := range e.Cfg.Groups {
-		type row struct{ emoji, label, text string }
-		rows := make([]row, 0, len(g.Probes))
-		for _, p := range g.Probes {
-			id := p.EffectiveID(g)
-			st, ok := stats[id]
-			emoji, text := "⚪", "no data last 24h"
-			if ok && st.Total > 0 {
-				pct := 100 * st.OK / st.Total
-				switch {
-				case pct >= green:
-					emoji = "🟢"
-				case pct >= yellow:
-					emoji = "🟡"
-				default:
-					emoji = "🔴"
-				}
-				text = fmt.Sprintf("up %d%% last 24h", pct)
-			}
-			rows = append(rows, row{emoji, p.DisplayLabel(), text})
-		}
-		if len(rows) == 0 {
-			continue
-		}
-		b.WriteString("\n\n**" + g.Label + "**")
-		for _, r := range rows {
-			b.WriteString(fmt.Sprintf("\n- %s %s (%s)", r.emoji, r.label, r.text))
-		}
-	}
-	e.Send(b.String())
-	return nil
 }
 
 func (e *Engine) esIndex() string {

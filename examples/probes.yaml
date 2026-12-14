@@ -1,0 +1,32 @@
+# SHARED probe topology — consumed by BOTH halves of the uptime monitor:
+#   * uptime-monitor-esos (data recorder): expands probes into checks
+#   * esos-webhook-alerter: derives ids/labels; may attach alerter-only
+#     presentation overrides (levels, digest windows) per group/probe.
+groups:
+  - name: node1              # stable id prefix (node1-ssh, node1-api, ...)
+    label: Node One
+    probes:
+      - type: ssh-server
+      - type: k8s-api
+  - name: node2
+    label: Node Two
+    probes:
+      - type: ssh-server
+      - type: k8s-api
+        levels:              # optional per-probe level override
+          - at_least_pct: 98
+            emoji: "\U0001F7E2"
+            text: healthy
+          - at_least_pct: 90
+            emoji: "\U0001F7E1"
+            text: degraded
+          - emoji: "\U0001F534"
+            text: down
+  - name: internet           # address-less groups host standalone probes
+    label: Internet
+    window: 7d               # optional per-group digest window
+    probes:
+      - type: http
+        id: internet-example
+        label: Internet access
+        url: https://www.example.com

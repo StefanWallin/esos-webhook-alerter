@@ -1,0 +1,25 @@
+# esos-webhook-alerter - standalone-host mode (systemd timer + cycle).
+# Consumes the recorder JSONL history file; no OpenSearch needed.
+monitor:
+  source: nas
+  poll_seconds: 60
+  probes_file: probes.yaml
+  state_dir: /var/lib/esos-webhook-alerter
+  history_file: /var/lib/uptime-monitor/history.jsonl
+  webhook:
+    path: /etc/esos-webhook-alerter/discord-webhook  # root-only file
+alerts:
+  grace_period: 5m
+  reminder_every: 15m
+digest:
+  timezone: Europe/Stockholm
+  window: 24h
+  levels:
+    - at_least_pct: 99
+      emoji: "\U0001F7E2"
+      text: healthy
+    - at_least_pct: 95
+      emoji: "\U0001F7E1"
+      text: degraded
+    - emoji: "\U0001F534"
+      text: down
