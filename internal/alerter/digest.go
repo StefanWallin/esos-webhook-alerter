@@ -48,11 +48,11 @@ func (e *Engine) Digest(ctx context.Context) error {
 			pct := 100 * st.OK / st.Total
 			levels := e.Cfg.LevelsFor(id)
 			emoji, levelText := matchLevel(levels, pct)
-			winStr, _, err := e.Cfg.WindowFor(id)
-			if err != nil {
-				return err
+			_, winDur, werr := e.Cfg.WindowFor(id)
+			if werr != nil {
+				return werr
 			}
-			text := fmt.Sprintf("up %d%% last %s", pct, winStr)
+			text := fmt.Sprintf("up %d%% %s", pct, humanWindow(winDur))
 			if levelText != "" {
 				text += ", " + levelText
 			}

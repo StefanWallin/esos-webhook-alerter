@@ -176,7 +176,7 @@ func ReadFile(path string) string {
 // WriteFile writes trimmed content with sane permissions.
 func WriteFile(path, content string) {
 	_ = os.MkdirAll(filepath.Dir(path), 0o755)
-	_ = os.WriteFile(path, []byte(content), 0o644)
+	_ = os.WriteFile(path, []byte(content), 0o600)
 }
 
 // RemoveFile deletes a file, ignoring missing files.

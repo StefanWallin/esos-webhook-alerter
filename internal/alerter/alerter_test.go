@@ -205,9 +205,9 @@ func TestDigestRendering(t *testing.T) {
 	msg := sent[0]
 	for _, want := range []string{
 		"🗓️ Daily uptime —", "[test]",
-		"**Alpha**", "🟢 ssh-server (up 100% last 24h, healthy)",
-		"🟡 UI (up 97% last 24h, degraded)",
-		"**Beta**", "🔴 Gateway (up 40% last 24h, down)",
+		"**Alpha**", "🟢 ssh-server (up 100% last 1d, healthy)",
+		"🟡 UI (up 97% last 1d, degraded)",
+		"**Beta**", "🔴 Gateway (up 40% last 1d, down)",
 	} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("digest missing %q in:\n%s", want, msg)
@@ -253,5 +253,3 @@ func cycle(t *testing.T, e *Engine) []string {
 	}
 	return got
 }
-
-func itoaJunk() {}
