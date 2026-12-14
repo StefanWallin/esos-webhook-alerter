@@ -1,0 +1,52 @@
+# Daily 07:00 stoplight digest posted to Discord. Same image; digest mode
+# posts and exits.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: esos-alerter-digest
+  namespace: monitoring
+spec:
+  schedule: "0 7 * * *"
+  timeZone: "Europe/Stockholm"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: digest
+              image: ghcr.io/stefanwallin/esos-webhook-alerter:latest
+              imagePullPolicy: Always
+              args: ["--config", "/config/config.yaml", "digest"]
+              env:
+                - name: UPM_ES_USER
+                  valueFrom:
+                    secretKeyRef:
+                      name: uptime-monitor-secrets
+                      key: UPM_ES_USER
+                - name: UPM_ES_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: uptime-monitor-secrets
+                      key: UPM_ES_PASSWORD
+                - name: UPM_WEBHOOK_FILE
+                  value: /run/upm/discord-webhook
+              volumeMounts:
+                - name: config
+                  mountPath: /config
+                  readOnly: true
+                - name: webhook
+                  mountPath: /run/upm
+                  readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: esos-alerter-config
+        - name: webhook
+          secret:
+            secretName: uptime-monitor-secrets
+            items:
+              - key: discord-webhook
+                path: discord-webhook

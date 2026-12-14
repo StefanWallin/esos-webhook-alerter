@@ -1,0 +1,63 @@
+# Long-running alerter (run mode). Consumes the recorder's OpenSearch index
+# and posts Discord alerts. Needs:
+#   * UPM_ES_USER / UPM_ES_PASSWORD (required, see README "Credentials")
+#   * the Discord webhook URL via the mounted secret (config declares its
+#     name/key/path — see examples/cluster-config.yaml monitor.webhook)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: esos-webhook-alerter
+  namespace: monitoring
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: esos-webhook-alerter
+  template:
+    metadata:
+      labels:
+        app: esos-webhook-alerter
+    spec:
+      imagePullSecrets:
+        - name: ghcr-pull            # only needed while the image is private
+      containers:
+        - name: alerter
+          image: ghcr.io/stefanwallin/esos-webhook-alerter:latest
+          imagePullPolicy: Always
+          args: ["--config", "/config/config.yaml", "run"]
+          env:
+            - name: UPM_ES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: uptime-monitor-secrets    # credentials secret
+                  key: UPM_ES_USER
+            - name: UPM_ES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: uptime-monitor-secrets
+                  key: UPM_ES_PASSWORD
+            - name: UPM_WEBHOOK_FILE
+              value: /run/upm/discord-webhook
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: webhook
+              mountPath: /run/upm
+              readOnly: true
+            - name: state
+              mountPath: /state
+      volumes:
+        - name: config
+          configMap:
+            name: esos-alerter-config
+        - name: webhook
+          secret:
+            secretName: uptime-monitor-secrets  # == monitor.webhook.secret_name
+            items:
+              - key: discord-webhook            # == monitor.webhook.secret_key
+                path: discord-webhook
+        - name: state
+          emptyDir: {}

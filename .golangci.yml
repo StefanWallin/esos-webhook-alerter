@@ -1,0 +1,15 @@
+run:
+  timeout: 5m
+
+linters:
+  enable:
+    - goimports
+    - gosec
+  disable:
+    - errcheck # webhook + sink best-effort errors degrade offline by design
+
+issues:
+  exclude-rules:
+    - path: _test\.go
+      linters:
+        - gosec

@@ -1,2 +1,112 @@
 # esos-webhook-alerter
-ElasticSearch/OpenSearch Discord alerter triggers a webhook alert based on ES/OS search queries or ES/OS reachability
+
+The **alerter** half of the uptime monitor pair (the data-recorder half is
+[uptime-monitor-esos](https://github.com/StefanWallin/uptime-monitor-esos)).
+This component consumes the recorded uptime history — an OpenSearch /
+Elasticsearch index or a JSONL file — and drives Discord notifications:
+
+- `❌ [Group] label: DOWN — detail [source]` — only after the blip
+  suppression window (default 5 min outages never alert)
+- `✅ [Group] label: recovered (was down 2 days 3h 45m) [source]` — only for
+  outages that were long enough to alert
+- `❌ [Group] label: still DOWN (total …) [source]` — reminder after the
+  cooldown (default 15 min)
+- daily stoplight digest: 🟢 ≥ 99 %, 🟡 ≥ 95 %, 🔴 below, ⚪ no data
+
+It runs **no probes** and is restart-safe: outages, durations and reminder
+timing are derived from the recorded history (so restarting the alerter never
+resets or re-spams an ongoing incident).
+
+## Configuration
+
+The alerter reads the **same YAML configuration** as the data recorder
+(`monitor` + `groups` with probe declarations). The probe declarations are
+only used for check ids and labels — the alerter excuses itself from
+probing. On top of the shared fields it uses:
+
+```yaml
+monitor:
+  source: cluster            # vantage tag on alerts and digest
+  poll_seconds: 60           # how often history is evaluated
+  alert_after_seconds: 300   # blip suppression window
+  cooldown_seconds: 900      # "still DOWN" reminder cadence
+  state_dir: /state          # alert bookkeeping (down since / last notified)
+  es:                        # history source: OpenSearch ...
+    url: https://opensearch.internal:9200
+    index: uptime-monitor
+    insecure: true
+  # history_file: /path/history.jsonl   # ... or JSONL (no OpenSearch)
+  digest:
+    timezone: Europe/Stockholm
+    green_pct: 99
+    yellow_pct: 95
+  webhook:
+    secret_name: uptime-monitor-secrets   # k8s Secret holding the webhook URL
+    secret_key: discord-webhook           # key inside that secret
+    path: /run/upm/discord-webhook        # mount path the alerter reads
+```
+
+## Credentials & secrets
+
+**OpenSearch mode requires secrets.** When `monitor.es` is configured, both
+environment variables must be present:
+
+| variable | required | meaning |
+|---|---|---|
+| `UPM_ES_USER` | when `monitor.es` is set | OpenSearch/Elasticsearch user |
+| `UPM_ES_PASSWORD` | when `monitor.es` is set | OpenSearch/Elasticsearch password |
+| `UPM_WEBHOOK_FILE` | fallback | webhook URL file when `monitor.webhook.path` is not set |
+
+The Discord webhook URL itself must live in a **secret** (Kubernetes Secret
+or a root-only file). The config file only declares the secret's name, key
+and mount path — never the value.
+
+## Modes
+
+```
+esos-webhook-alerter [--config FILE] [run|cycle|digest|validate]
+```
+
+| mode | behaviour |
+|---|---|
+| `run` (default) | evaluate history forever, every `poll_seconds` |
+| `cycle` | exactly one evaluation, then exit (systemd timers) |
+| `digest` | post the daily stoplight message and exit |
+| `validate` | parse the config, print the alertable checks, exit |
+
+## How the alerting works
+
+Every poll reads, per check: the latest recorded status and the outage start
+(derive from the first DOWN document after the last OK). Alerts fire when an
+outage crosses the suppression window; recovery messages use the measured
+duration; reminders follow the cooldown. Because state derives from history,
+the alerter is restart-safe and stateless by design.
+
+## Container image
+
+```
+ghcr.io/stefanwallin/esos-webhook-alerter
+```
+
+Tags: `latest` (main), semver on tags. Multi-arch (amd64 + arm64). A `ghcr.io`
+login is required while the package is private.
+
+## Kubernetes
+
+See [`examples/kubernetes/`](examples/kubernetes/): Deployment (run mode),
+digest CronJob (07:00 `timeZone: Europe/Stockholm`), ConfigMap and secret
+wiring.
+
+## Development
+
+```
+go test ./... -race
+golangci-lint run
+CGO_ENABLED=0 go build -o esos-webhook-alerter .
+```
+
+Lint and tests run in CI on every push and pull request.
+
+## License
+
+[MIT](LICENSE)

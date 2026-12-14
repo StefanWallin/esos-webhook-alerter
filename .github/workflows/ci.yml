@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test / vet / fmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: gofmt
+        run: |
+          OUT=$(gofmt -l .)
+          if [ -n "$OUT" ]; then
+            echo "unformatted files:"; echo "$OUT"; exit 1
+          fi
+      - name: go vet
+        run: go vet ./...
+      - name: build
+        run: CGO_ENABLED=0 go build -o dist/esos-webhook-alerter .
+      - name: config examples validate
+        run: |
+          for f in examples/*.yaml; do
+            dist/esos-webhook-alerter --config "$f" validate
+          done
+      - name: test
+        run: go test ./... -race -coverprofile=coverage.out -covermode=atomic
+
+  lint:
+    name: golangci-lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: golangci/golangci-lint-action@v6
+        with:
+          version: latest
