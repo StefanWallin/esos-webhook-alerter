@@ -104,6 +104,7 @@ func buildEngine(cfg *config.Config, webhook string) *alerter.Engine {
 	}
 	engine := &alerter.Engine{
 		Cfg:      cfg,
+		Now:      time.Now,
 		Source:   src,
 		StateDir: cfg.Monitor.StateDir,
 	}
