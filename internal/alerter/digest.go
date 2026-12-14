@@ -28,8 +28,8 @@ func (e *Engine) Digest(ctx context.Context) error {
 	}
 
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("🗓️ Daily uptime — %s — [%s]",
-		e.Now().In(loc).Format("2006-01-02 15:04"), e.Cfg.Monitor.Source))
+	fmt.Fprintf(&b, "🗓️ Daily uptime — %s — [%s]",
+		e.Now().In(loc).Format("2006-01-02 15:04"), e.Cfg.Monitor.Source)
 
 	for _, g := range e.Cfg.Groups {
 		type row struct{ emoji, label, text string }
@@ -63,7 +63,7 @@ func (e *Engine) Digest(ctx context.Context) error {
 		}
 		b.WriteString("\n\n**" + g.Label + "**")
 		for _, r := range rows {
-			b.WriteString(fmt.Sprintf("\n- %s %s (%s)", r.emoji, r.label, r.text))
+			fmt.Fprintf(&b, "\n- %s %s (%s)", r.emoji, r.label, r.text)
 		}
 	}
 	e.Send(b.String())

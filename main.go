@@ -143,19 +143,19 @@ func parseArgs(args []string) (string, string, error) {
 	}
 	i := 0
 	for i < len(args) {
-		switch a := args[i]; {
-		case a == "--config" || a == "-c":
+		switch a := args[i]; a {
+		case "--config", "-c":
 			if i+1 >= len(args) {
 				return "", "", errors.New("--config requires a value")
 			}
 			cfgPath = args[i+1]
 			i += 2
-		case a == "--version" || a == "-v":
+		case "--version", "-v":
 			return "", "", fmt.Errorf("esos-webhook-alerter version %s", version)
-		case a == "--help" || a == "-h":
+		case "--help", "-h":
 			usage()
 			os.Exit(0)
-		case a == "run" || a == "cycle" || a == "digest" || a == "validate":
+		case "run", "cycle", "digest", "validate":
 			mode = a
 			i++
 		default:

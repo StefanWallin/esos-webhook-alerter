@@ -61,14 +61,6 @@ func testConfig() *config.Config {
 	return cfg
 }
 
-func tDir(prefix string) string {
-	d, err := os.MkdirTemp("", "alerter-"+prefix)
-	if err != nil {
-		panic(err)
-	}
-	return d
-}
-
 func checkFor(cfg *config.Config) config.Check { return cfg.Checks()[0] }
 
 func alerterEngine(cfg *config.Config, src history.Source, now *time.Time, sent *[]string) *Engine {

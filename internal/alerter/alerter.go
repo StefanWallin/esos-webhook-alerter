@@ -166,7 +166,7 @@ func StatePath(dir, id, suffix string) string {
 
 // ReadFile returns the trimmed file content ("" when missing).
 func ReadFile(path string) string {
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) // #nosec G304 -- state/webhook paths from operator config
 	if err != nil {
 		return ""
 	}
@@ -175,7 +175,7 @@ func ReadFile(path string) string {
 
 // WriteFile writes trimmed content with sane permissions.
 func WriteFile(path, content string) {
-	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	_ = os.MkdirAll(filepath.Dir(path), 0o750)
 	_ = os.WriteFile(path, []byte(content), 0o600)
 }
 

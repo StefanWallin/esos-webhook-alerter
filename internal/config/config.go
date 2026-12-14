@@ -169,7 +169,7 @@ func (c *Config) ProbeRef(id string) (Probe, Group, bool) {
 
 // LoadConfig reads and validates the YAML config at path.
 func LoadConfig(path string) (*Config, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) // #nosec G304 -- operator-supplied config path
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +198,7 @@ func (c *Config) LoadTopology() error {
 	if !filepath.IsAbs(probesPath) && c.baseDir != "" {
 		probesPath = filepath.Join(c.baseDir, probesPath)
 	}
-	raw, err := os.ReadFile(probesPath)
+	raw, err := os.ReadFile(probesPath) // #nosec G304 -- operator-supplied probes path (git/configmap owned)
 	if err != nil {
 		return fmt.Errorf("read probes file: %w", err)
 	}
