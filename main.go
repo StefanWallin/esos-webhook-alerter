@@ -44,7 +44,10 @@ func run(args []string) error {
 	if err := cfg.LoadTopology(); err != nil {
 		return err // shared probes topology (same file as the recorder)
 	}
-	webhook := featuredWebhookPath(cfg)
+	webhook, err := resolveWebhookURL(featuredWebhookPath(cfg))
+	if err != nil {
+		return err
+	}
 	if err := cfg.ValidateWebhook(webhookEnv()); err != nil {
 		return err
 	}
@@ -128,6 +131,28 @@ func featuredWebhookPath(cfg *config.Config) string {
 		return cfg.Monitor.Webhook.Path
 	}
 	return os.Getenv("UPM_WEBHOOK_FILE")
+}
+
+// resolveWebhookURL loads the Discord webhook URL from the secret file the
+// config points at (monitor.webhook.path / UPM_WEBHOOK_FILE): the file
+// CONTENT is the URL. Failing here is intentional — a silently unsendable
+// webhook is far worse than a boot error.
+func resolveWebhookURL(path string) (string, error) {
+	if path == "" {
+		return "", nil
+	}
+	raw, err := os.ReadFile(path) //nolint:gosec // operator-configured secret path, not a build-time constant
+	if err != nil {
+		return "", fmt.Errorf("read webhook secret %s: %w", path, err)
+	}
+	url := strings.TrimSpace(string(raw))
+	if url == "" {
+		return "", fmt.Errorf("webhook secret %s is empty", path)
+	}
+	if !strings.HasPrefix(url, "https://discord.com/api/webhooks/") && !strings.HasPrefix(url, "https://discordapp.com/api/webhooks/") {
+		return "", fmt.Errorf("webhook secret %s does not contain a Discord webhook URL", path)
+	}
+	return url, nil
 }
 
 func webhookEnv() string { return os.Getenv("UPM_WEBHOOK_FILE") }
