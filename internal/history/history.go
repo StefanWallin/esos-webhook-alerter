@@ -13,8 +13,55 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
+
+// esTimeout bounds every ES round trip (rest of the transport budget comes
+// from the shared clients below).
+const esTimeout = 15 * time.Second
+
+// HTTP clients are cached per TLS mode. A fresh Transport per request never
+// closes its idle connections (zero-value IdleConnTimeout), which leaks one
+// socket + readLoop goroutine per query until memory exhaustion (this
+// OOMKilled the cluster alerter daily before the fix).
+var (
+	esClientSecureOnce   sync.Once
+	esClientInsecureOnce sync.Once
+	esClientSecure       *http.Client
+	esClientInsecure     *http.Client
+)
+
+// esHTTPClient returns the process-wide client for the requested TLS mode.
+func esHTTPClient(insecure bool) *http.Client {
+	if insecure {
+		esClientInsecureOnce.Do(func() {
+			esClientInsecure = &http.Client{
+				Timeout: esTimeout,
+				Transport: &http.Transport{
+					Proxy:               http.ProxyFromEnvironment,
+					TLSClientConfig:     &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // self-signed endpoints are the expected mode
+					MaxIdleConns:        10,
+					MaxIdleConnsPerHost: 10,
+					IdleConnTimeout:     90 * time.Second,
+				},
+			}
+		})
+		return esClientInsecure
+	}
+	esClientSecureOnce.Do(func() {
+		esClientSecure = &http.Client{
+			Timeout: esTimeout,
+			Transport: &http.Transport{
+				Proxy:               http.ProxyFromEnvironment,
+				MaxIdleConns:        10,
+				MaxIdleConnsPerHost: 10,
+				IdleConnTimeout:     90 * time.Second,
+			},
+		}
+	})
+	return esClientSecure
+}
 
 // Latest is the most recent recorded result for a check.
 type Latest struct {
@@ -60,12 +107,7 @@ func (e ES) do(ctx context.Context, method, path string, body any) ([]byte, erro
 	if e.User != "" || e.Password != "" {
 		req.SetBasicAuth(e.User, e.Password)
 	}
-	tr := &http.Transport{Proxy: http.ProxyFromEnvironment}
-	if e.Insecure {
-		// self-signed homelab endpoints are the expected mode
-		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // self-signed endpoints are the expected mode
-	}
-	resp, err := (&http.Client{Timeout: 15 * time.Second, Transport: tr}).Do(req)
+	resp, err := esHTTPClient(e.Insecure).Do(req)
 	if err != nil {
 		return nil, err
 	}
