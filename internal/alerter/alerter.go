@@ -70,6 +70,10 @@ func (e *Engine) evaluate(c config.Check, latest history.Latest, now time.Time) 
 
 	if prev == latest.Status {
 		if latest.Status != "DOWN" {
+			// clear any leftovers from a previous outage so stale files
+			// cannot age a future alert's cooldown
+			RemoveFile(StatePath(dir, c.ID, ".down_since"))
+			RemoveFile(StatePath(dir, c.ID, ".notified"))
 			return nil
 		}
 		if downSince.IsZero() {
