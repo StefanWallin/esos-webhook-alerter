@@ -261,13 +261,15 @@ func (c *Config) ValidateWebhook(pathFromEnv string) error {
 	return fmt.Errorf("%w: set monitor.webhook.path in the config or UPM_WEBHOOK_FILE in the environment (the Discord webhook URL itself lives in the secret, never in this file)", ErrWebhookSecretIncomplete)
 }
 
-// DefaultLevels is the standard stoplight applied when no levels are
-// configured anywhere.
+// DefaultLevels is the standard severity scheme applied when no levels are
+// configured anywhere: <95 % critical, <98 % warning, else healthy —
+// matching the severity language of banana's 09:00 update digest. Levels
+// are first-match (descending thresholds), the last entry is the fallback.
 func DefaultLevels() []Level {
-	p99, p95 := 99, 95
+	p95, p98 := 95, 98
 	return []Level{
-		{AtLeastPct: &p99, Emoji: "🟢", Text: "healthy"},
-		{AtLeastPct: &p95, Emoji: "🟡", Text: "degraded"},
-		{Emoji: "🔴", Text: "down"},
+		{AtLeastPct: &p98, Emoji: "✅", Text: "healthy"},
+		{AtLeastPct: &p95, Emoji: "⚠️", Text: "warning"},
+		{Emoji: "🚨", Text: "critical"},
 	}
 }

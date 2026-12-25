@@ -196,10 +196,10 @@ func TestDigestRendering(t *testing.T) {
 	}
 	msg := sent[0]
 	for _, want := range []string{
-		"🗓️ Daily uptime —", "[test]",
-		"**Alpha**", "🟢 ssh-server (up 100% last 1d, healthy)",
-		"🟡 UI (up 97% last 1d, degraded)",
-		"**Beta**", "🔴 Gateway (up 40% last 1d, down)",
+		"**🚨 Daily uptime —", "[test]",
+		"🚨 [Beta] Gateway (up 40% last 1d, critical)",
+		"⚠️ [Alpha] UI (up 97% last 1d, warning)",
+		"✅ [Alpha] ssh-server (up 100% last 1d, healthy)",
 	} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("digest missing %q in:\n%s", want, msg)
@@ -212,8 +212,20 @@ func TestDigestRendering(t *testing.T) {
 	if err := engine.Digest(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(sent[0], "⚪ ssh-server (no data)") {
+	if !strings.Contains(sent[0], "⚪ [Alpha] ssh-server (no data last 24h)") {
 		t.Fatalf("no-data := white circle, got %s", sent[0])
+	}
+	// the digest headline emoji reflects the worst rating; a final digest
+	// with everything healthy headlines with ✅
+	src.stats["n1-ssh"] = history.Stats{Total: 100, OK: 100}
+	delete(src.stats, "ui")
+	delete(src.stats, "gate")
+	sent = nil
+	if err := engine.Digest(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(sent[0], "**✅ Daily uptime —") {
+		t.Fatalf("all-healthy digest must headline ✅, got %s", sent[0])
 	}
 }
 
